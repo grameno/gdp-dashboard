@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>ERP Korabi — v8 (chips+pagination)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.5.23/dist/jspdf.plugin.autotable.min.js"></script>
+<style>
+  :root{ --table-font:0.9rem; }
+  body{ background:#f7fafc; color:#0f172a; font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,sans-serif }
+  .card{ background:#ffffff; border:1px solid #e5e7eb; border-radius:14px; }
+  .chip{ display:inline-block; padding:.2rem .55rem; border:1px solid #cbd5e1; border-radius:999px; background:#fff; font-size:.78rem; margin:.15rem; cursor:pointer; }
+  .chip.active{ background:#0f172a; color:#fff; }
+  .toolbar-table{ display:flex; justify-content:space-between; align-items:center; padding:.5rem; }
+  .sidebar{ position:sticky; top:0; width:25rem; }
+  #chart{ height:20rem !important; }
+  .pagination-controls{ display:flex; justify-content:space-between; align-items:center; padding:.5rem; }
+</style>
+</head>
+<body>
+<div class="container-fluid py-3">
+  <h1 class="h6 mb-3">ERP Korabi — v8</h1>
+  <div class="row g-3">
+    <div class="col-lg-9">
+      <div class="card mb-3 p-3" id="filters">
+        <div class="mb-2"><strong>Conto</strong></div>
+        <div id="f-conto" class="mb-2"></div>
+        <button class="btn btn-sm btn-outline-secondary" id="btn-reset-filter">Reset filtro</button>
+      </div>
+      <div class="card">
+        <div class="toolbar-table">
+          <div class="d-flex align-items-center gap-2">
+            <input id="f-q" class="form-control form-control-sm" placeholder="Cerca…">
+            <select id="pageSize" class="form-select form-select-sm" style="width:auto">
+              <option>10</option><option>25</option><option>50</option><option>100</option>
+            </select>
+            <button class="btn btn-sm btn-outline-secondary" id="exportExcel">Excel</button>
+            <button class="btn btn-sm btn-outline-secondary" id="exportPdf">PDF</button>
+          </div>
+          <div>
+            <button class="btn btn-sm btn-outline-secondary" id="btn-date-desc" title="Più recenti in alto">↓↑</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-striped align-middle" id="tbl">
+            <thead>
+              <tr>
+                <th>Data cont.</th>
+                <th>Descrizione</th>
+                <th>Conto</th>
+                <th class="text-end">Entrate</th>
+                <th class="text-end">Uscite</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="pagination-controls">
+          <div id="rowcount" class="text-muted small"></div>
+          <div>
+            <button class="btn btn-sm btn-outline-secondary" id="prevPage">&lt;</button>
+            <span id="pageInfo" class="mx-2 small"></span>
+            <button class="btn btn-sm btn-outline-secondary" id="nextPage">&gt;</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-3">
+      <div class="sidebar">
+        <div class="card p-3 kpi mb-2"><div class="label">Entrate</div><div class="value text-pos" id="kpi-entr">€ 0,00</div></div>
+        <div class="card p-3 kpi mb-2"><div class="label">Uscite</div><div class="value text-neg" id="kpi-usc">€ 0,00</div></div>
+        <div class="card p-3 kpi mb-2"><div class="label">Saldo</div><div class="value" id="kpi-saldo">€ 0,00</div></div>
+        <div class="card p-3"><div class="label mb-2">Andamento mensile</div><canvas id="chart"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="detailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Dettaglio operazione</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body" id="detailBody"></div>
+      <div class="modal-footer"><button class="btn btn-secondary" data-bs-dismiss="modal">Chiudi</button></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+let MOVIMENTI=[
+  {"data_cont_iso":"2023-01-27","descrizione":"Bonifico","conto":"Conto 1","entrate":600,"uscite":0,"iva10":0,"iva22":0,"iva_tot":0},
+  {"data_cont_iso":"2023-02-02","descrizione":"Notaio","conto":"Conto 1","entrate":0,"uscite":-1700.5,"iva10":0,"iva22":1,"iva_tot":242},
+  {"data_cont_iso":"2023-04-04","descrizione":"Ricavo","conto":"Conto 2","entrate":250.1,"uscite":0,"iva10":0,"iva22":1,"iva_tot":45.1}
+];
+const state={q:"", conto:[], page:1, pageSize:10, sortDir:'desc'};
+function fmt(n){return new Intl.NumberFormat('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n||0);}
+function number(x){return (x||0)*1;}
+function inMulti(v,arr){return arr.length===0||arr.includes(v);} 
+function applyFilters(rows){return rows.filter(r=>{if(state.q&&!r.descrizione.toLowerCase().includes(state.q)) return false;if(!inMulti(r.conto,state.conto)) return false;return true;});}
+function sortRows(rows){return rows.sort((a,b)=>state.sortDir==='asc'?a.data_cont_iso.localeCompare(b.data_cont_iso):b.data_cont_iso.localeCompare(a.data_cont_iso));}
+function totals(rows){let e=0,u=0;rows.forEach(r=>{e+=number(r.entrate);u+=number(r.uscite);});return{e,u,s:e+u};}
+function paginate(rows){const start=(state.page-1)*state.pageSize;return rows.slice(start,start+state.pageSize);}
+function render(){let f=applyFilters(MOVIMENTI);f=sortRows(f);const tot=totals(f);document.getElementById('kpi-entr').textContent='€ '+fmt(tot.e);document.getElementById('kpi-usc').textContent='€ '+fmt(tot.u);document.getElementById('kpi-saldo').textContent='€ '+fmt(tot.s);const pag=paginate(f);document.getElementById('rows').innerHTML=pag.map((r,i)=>`<tr data-idx="${i}"><td>${r.data_cont_iso}</td><td>${r.descrizione}</td><td>${r.conto}</td><td class='text-end'>€ ${fmt(r.entrate)}</td><td class='text-end'>€ ${fmt(r.uscite)}</td></tr>`).join('');document.getElementById('rowcount').textContent=`Righe mostrate: ${pag.length} / ${f.length}`;const pages=Math.max(1,Math.ceil(f.length/state.pageSize));document.getElementById('pageInfo').textContent=`${state.page}/${pages}`;document.querySelectorAll('#rows tr').forEach((tr,idx)=>tr.onclick=()=>showDetails((state.page-1)*state.pageSize+idx,f));}
+function showDetails(idx,rows){const r=rows[idx];let iva="";if(r.iva10) iva='IVA 10%'; else if(r.iva22) iva='IVA 22%'; else if(r.iva_tot) iva='Altra IVA'; else iva='Senza IVA'; let html='<table class="table table-sm">';html+=`<tr><th>Data contabile</th><td>${r.data_cont_iso}</td></tr>`;html+=`<tr><th>Descrizione</th><td>${r.descrizione}</td></tr>`;html+=`<tr><th>Conto</th><td>${r.conto}</td></tr>`;if(r.entrate) html+=`<tr><th>Entrate</th><td>€ ${fmt(r.entrate)}</td></tr>`;if(r.uscite) html+=`<tr><th>Uscite</th><td>€ ${fmt(r.uscite)}</td></tr>`;html+=`<tr><th>IVA</th><td>${iva}</td></tr>`;html+='</table>';document.getElementById('detailBody').innerHTML=html;new bootstrap.Modal('#detailModal').show();}
+function setupChipFilter(id,key,options){const el=document.getElementById(id);el.innerHTML='';const all=document.createElement('span');all.className='chip active';all.textContent='Tutti';all.onclick=()=>{state[key]=[];renderChips();render();};el.appendChild(all);options.forEach(op=>{const span=document.createElement('span');span.className='chip';span.textContent=op;span.dataset.val=op;span.onclick=()=>{const v=span.dataset.val;const arr=state[key];const i=arr.indexOf(v);if(i>=0) arr.splice(i,1); else arr.push(v);renderChips();render();};el.appendChild(span);});function renderChips(){Array.from(el.querySelectorAll('.chip')).forEach(sp=>{if(!sp.dataset.val){sp.classList.toggle('active',state[key].length===0);}else{sp.classList.toggle('active',state[key].includes(sp.dataset.val));}});}renderChips();}
+function exportExcel(){let f=sortRows(applyFilters(MOVIMENTI));const ws=XLSX.utils.json_to_sheet(f);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Movimenti');XLSX.writeFile(wb,'movimenti.xlsx');}
+async function exportPdf(){let f=sortRows(applyFilters(MOVIMENTI));const {jsPDF}=window.jspdf;const doc=new jsPDF();doc.autoTable({head:[['Data','Descrizione','Conto','Entrate','Uscite']],body:f.map(r=>[r.data_cont_iso,r.descrizione,r.conto,fmt(r.entrate),fmt(r.uscite)])});doc.save('movimenti.pdf');}
+setupChipFilter('f-conto','conto',Array.from(new Set(MOVIMENTI.map(r=>r.conto))));document.getElementById('btn-date-desc').onclick=()=>{state.sortDir=state.sortDir==='desc'?'asc':'desc';render();};document.getElementById('f-q').oninput=e=>{state.q=e.target.value.toLowerCase();render();};document.getElementById('pageSize').onchange=e=>{state.pageSize=+e.target.value;state.page=1;render();};document.getElementById('prevPage').onclick=()=>{if(state.page>1){state.page--;render();}};document.getElementById('nextPage').onclick=()=>{state.page++;render();};document.getElementById('exportExcel').onclick=exportExcel;document.getElementById('exportPdf').onclick=exportPdf;document.getElementById('btn-reset-filter').onclick=()=>{state.conto=[];render();};render();
+</script>
+</body>
+</html>
